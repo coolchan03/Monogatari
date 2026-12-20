@@ -41,6 +41,15 @@ Before any upstream change is merged, fill in this table in the pull request des
 
 Ported components and their licences are listed in `PORTED_COMPONENTS.md`.
 
+## Modernization pass 2026-12-20
+
+| Upstream | Checked | Integrated | Notes |
+|---|---|---|---|
+| Monogatari `devel` vs `v1.11.2-rc1` | 2026-12-20 | fast-forward merge of `v1.11.2-rc1` (`433f6937b`) | `devel` was `d155582d6` (v1.10.0 line); `v1.11.0`, `v1.11.1-rc1`, `v1.11.2-rc1` were 5/8/16 commits ahead. No conflicts; `web/` PWA/Windows kept. |
+| kotatsu-parsers-redo | `c3b54f97f4` (master HEAD 2026-12-20) | pinned `c3b54f97f4` in `gradle/libs.versions.toml` | Was `8e4b04f3df` (contract v1). New contract is v2 (`ParsersApi.VERSION=2`, `ContentType.BOOK`). 103 upstream commits since `8e4b04f3df`; no source removed, 27 added. JitPack jar inspected with `javap`. |
+| NewPipeExtractor | v0.27.1 (already in rc1) | kept | No further change. |
+| Mangayomi backup/reader PRs (#1199, #1203) | not reviewed in code this session | no | Reader resume for EPUB/TXT implemented locally as text anchors; backup items not changed. |
+
 ## Modernization pass 2026-11-10
 
 | Upstream | Checked | Integrated | Notes |

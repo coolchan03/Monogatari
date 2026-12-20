@@ -25,8 +25,9 @@ class MediaTypeFilterTest {
 	@Test
 	fun contentTypesMap() {
 		assertEquals(MediaType.BOOK, ContentType.NOVEL.toMediaType())
-		ContentType.entries.filter { it != ContentType.NOVEL }.forEach {
-			assertEquals(MediaType.MANGA, it.toMediaType())
-		}
+		assertEquals(MediaType.BOOK, ContentType.BOOK.toMediaType())
+		ContentType.entries
+			.filter { it != ContentType.NOVEL && it != ContentType.BOOK }
+			.forEach { assertEquals(MediaType.MANGA, it.toMediaType()) }
 	}
 }

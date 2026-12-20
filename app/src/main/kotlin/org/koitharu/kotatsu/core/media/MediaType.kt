@@ -16,10 +16,10 @@ enum class MediaType {
 
 /**
  * Maps parser content types onto [MediaType]. Everything the parsers library ships today is
- * image-based, except novels which are text. [MediaType.VIDEO] has no parser-level equivalent
- * and is only produced by video sources (see docs/MEDIA_TYPES.md).
+ * image-based, except novels and books which are text (parsers contract v2). [MediaType.VIDEO]
+ * has no parser-level equivalent and is only produced by video sources (see docs/MEDIA_TYPES.md).
  */
 fun ContentType.toMediaType(): MediaType = when (this) {
-	ContentType.NOVEL -> MediaType.BOOK
+	ContentType.NOVEL, ContentType.BOOK -> MediaType.BOOK
 	else -> MediaType.MANGA
 }

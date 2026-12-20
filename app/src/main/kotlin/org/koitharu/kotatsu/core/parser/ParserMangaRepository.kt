@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import okhttp3.Interceptor
 import okhttp3.Response
 import org.koitharu.kotatsu.core.cache.MemoryContentCache
+import org.koitharu.kotatsu.core.media.ContinuousMediaProvider
+import org.koitharu.kotatsu.core.media.MediaStream
 import org.koitharu.kotatsu.core.exceptions.CloudFlareProtectedException
 import org.koitharu.kotatsu.core.exceptions.InteractiveActionRequiredException
 import org.koitharu.kotatsu.core.exceptions.ProxyConfigException
@@ -19,7 +21,7 @@ import org.koitharu.kotatsu.parsers.model.MangaListFilter
 import org.koitharu.kotatsu.parsers.model.MangaListFilterCapabilities
 import org.koitharu.kotatsu.parsers.model.MangaListFilterOptions
 import org.koitharu.kotatsu.parsers.model.MangaPage
-import org.koitharu.kotatsu.parsers.model.MangaParserSource
+import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 import org.koitharu.kotatsu.parsers.model.SortOrder
 import org.koitharu.kotatsu.parsers.util.runCatchingCancellable
 import org.koitharu.kotatsu.parsers.util.suspendlazy.suspendLazy
@@ -28,7 +30,7 @@ class ParserMangaRepository(
 	private val parser: MangaParser,
 	private val mirrorSwitcher: MirrorSwitcher,
 	cache: MemoryContentCache,
-) : CachingMangaRepository(cache), Interceptor {
+) : CachingMangaRepository(cache), Interceptor, ContinuousMediaProvider {
 
 	private val filterOptionsLazy = suspendLazy(Dispatchers.Default) {
 		withMirrors {
@@ -36,7 +38,7 @@ class ParserMangaRepository(
 		}
 	}
 
-	override val source: MangaParserSource
+	override val source: ParserMangaSource
 		get() = parser.source
 
 	override val sortOrders: Set<SortOrder>
@@ -81,6 +83,22 @@ class ParserMangaRepository(
 	}
 
 	override suspend fun getFilterOptions(): MangaListFilterOptions = filterOptionsLazy.get()
+
+	/**
+	 * Text (NOVEL / BOOK) parsers deliver one page per chapter and its HTML as a data URL from
+	 * [MangaParser.getPageUrl] (parsers contract v2). The existing book reader calls this method.
+	 */
+	override suspend fun getChapterHtml(title: String, chapter: MangaChapter): String {
+		val pages = getPages(chapter)
+		val page = pages.singleOrNull() ?: throw IllegalStateException(
+			"Text chapter must return exactly one page, got ${pages.size}",
+		)
+		val url = getPageUrl(page)
+		return TextPageData.decode(url)
+			?: throw IllegalStateException("Text chapter page is not a data URL")
+	}
+
+	override suspend fun getStreams(chapter: MangaChapter): List<MediaStream> = emptyList()
 
 	suspend fun getFavicons(): Favicons = withMirrors {
 		parser.getFavicons()
