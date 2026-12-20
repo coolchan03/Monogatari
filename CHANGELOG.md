@@ -1,5 +1,9 @@
 # Monogatari changelog
 
+## v1.12.0 - Release (versionCode 39)
+- Carries the 2026-12-20 modernization batch (see v1.11.2-rc2 below): parser contract v2, text anchors for EPUB/TXT/HTML, desktop web/Windows UI.
+- Android, Windows and web builds published from the same tag.
+
 ## v1.11.2-rc2 - Modernization batch 2026-12-20 (versionCode 38)
 - Baseline: `v1.11.2-rc1` (includes the Android 1.11 line and the `devel` PWA/Windows app) merged into the development branch.
 - Parser library updated to kotatsu-parsers-redo `c3b54f97f4` (contract v2): `ContentType.BOOK` support, new book and novel sources, upstream fixes for Softkomik, Ikiru, Comix, MangaForFree, MangaK, Toonkotsu, AquaManga, MadaraDex and others. Not live-tested. Saved source ids and retired sources keep working.
