@@ -1,5 +1,13 @@
 # Monogatari changelog
 
+## v1.11.2-rc2 - Modernization batch 2026-12-20 (versionCode 38)
+- Baseline: `v1.11.2-rc1` (includes the Android 1.11 line and the `devel` PWA/Windows app) merged into the development branch.
+- Parser library updated to kotatsu-parsers-redo `c3b54f97f4` (contract v2): `ContentType.BOOK` support, new book and novel sources, upstream fixes for Softkomik, Ikiru, Comix, MangaForFree, MangaK, Toonkotsu, AquaManga, MadaraDex and others. Not live-tested. Saved source ids and retired sources keep working.
+- Online parser novel/book chapters open in the existing book reader; the chapter body is decoded from the parser data URL.
+- EPUB and TXT/HTML readers save a text anchor (paragraph, character offset, surrounding text) with the scroll fraction as fallback. The same sentence is restored after font-size, orientation and width changes; progress saves while reading, on scroll, on chapter change and on pause/stop. Online novel reader still uses the scroll fraction.
+- Web/Windows UI: desktop app shell (grouped SVG sidebar, top bar with global source search, Ctrl+K, Alt+1..5), polished light/dark/AMOLED styles, and a native Windows menu bar with window size/position memory. Windows installer not built here.
+- See docs/MODERNIZATION_20261220.md and docs/SOURCE_FIX_TRACKER.md.
+
 ## v1.11.2-rc1 - Prerelease: parser update, web hardening (2026-11-26)
 - Includes everything in v1.11.1-rc1 (the 1.11 line is now merged with the PWA/Windows work in `devel`).
 - Parser library updated to kotatsu-parsers-redo `8e4b04f3df` (DrakeScans rewrite, MgKomik parser, AtsuMoe page ordering, MangaWorld domain updates). Deep links added for drakecomic.net, mangaworld.me and mangaworldadult.org. Not tested against the live sites.

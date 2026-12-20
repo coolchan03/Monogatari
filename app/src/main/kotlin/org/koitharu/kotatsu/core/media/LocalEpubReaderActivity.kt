@@ -4,6 +4,8 @@ import org.koitharu.kotatsu.R
 import org.koitharu.kotatsu.core.ui.MonogatariChrome
 import org.koitharu.kotatsu.core.ui.setMonogatariContent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Html
 import android.view.KeyEvent
 import com.google.android.material.button.MaterialButton
@@ -37,6 +39,15 @@ class LocalEpubReaderActivity : AppCompatActivity() {
     private var narrator: ParagraphNarrator? = null
     /** Keep reading into the next chapter when a chapter read aloud finishes. */
     private var continuousNarration = false
+    private var lastSavedAnchor: String? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val periodicSave = object : Runnable {
+        override fun run() {
+            savePosition()
+            handler.postDelayed(this, AUTOSAVE_INTERVAL_MS)
+        }
+    }
+    private val debouncedSave = Runnable { savePosition() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,7 +101,12 @@ class LocalEpubReaderActivity : AppCompatActivity() {
                 title = parsed.title
                 body.textSize = preferences.getFloat("font_size", 18f)
                 index = preferences.getInt(fileKey, 0)
+                lastSavedAnchor = preferences.getString("$fileKey-anchor", null)
                 showChapter(index.coerceIn(0, (parsed.chapters.size - 1).coerceAtLeast(0)), restorePosition = true)
+                scroll.setOnScrollChangeListener { _, _, _, _, _ ->
+                    handler.removeCallbacks(debouncedSave)
+                    handler.postDelayed(debouncedSave, SCROLL_DEBOUNCE_MS)
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -146,6 +162,7 @@ class LocalEpubReaderActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         narrator?.shutdown()
         narrator = null
         super.onDestroy()
@@ -166,8 +183,20 @@ class LocalEpubReaderActivity : AppCompatActivity() {
     }
 
     private fun changeTextSize(delta: Float) {
+        // Capture the reading position before the reflow, then return to the same sentence after it.
+        val anchor = captureAnchor()
         body.textSize = (body.textSize / resources.displayMetrics.scaledDensity + delta).coerceIn(12f, 34f)
         preferences.edit().putFloat("font_size", body.textSize / resources.displayMetrics.scaledDensity).apply()
+        if (anchor != null) {
+            body.post {
+                val offset = TextAnchorResolver.resolve(body.text.toString(), anchor)
+                if (offset != null) {
+                    scrollToCharOffset(offset)
+                } else {
+                    scroll.scrollTo(0, ReadingScrollPosition.offset(anchor.fraction, body.height, scroll.height))
+                }
+            }
+        }
     }
 
     private fun showChapterPicker() {
@@ -181,26 +210,86 @@ class LocalEpubReaderActivity : AppCompatActivity() {
     private fun showChapter(chapter: Int, restorePosition: Boolean = false) {
         val parsed = book ?: return
         if (chapter !in parsed.chapters.indices) return
+        // Save the position of the chapter we are leaving before the chapter changes.
+        if (restorePosition.not() && book != null) savePosition()
         index = chapter
         val item = parsed.chapters[chapter]
         position.text = "${item.title} (${chapter + 1}/${parsed.chapters.size})"
         body.text = Html.fromHtml(item.content, Html.FROM_HTML_MODE_COMPACT)
         val savedFraction = if (restorePosition) preferences.getFloat("$fileKey-scroll-fraction", -1f) else 0f
         val savedY = if (restorePosition) preferences.getInt("$fileKey-scroll", 0) else 0
+        val savedAnchor = if (restorePosition) ReadingAnchor.parse(preferences.getString("$fileKey-anchor", null)) else null
         scroll.post {
-            // Prefer the width-independent fraction; older saves only have a pixel offset.
-            val y = if (savedFraction >= 0f) {
-                ReadingScrollPosition.offset(savedFraction, body.height, scroll.height)
-            } else savedY
-            scroll.scrollTo(0, y)
+            // 1. Text anchor: same sentence even after font or width changes.
+            // 2. Width-independent fraction: older saves or an edited chapter.
+            // 3. Pixel offset: legacy saves that have only that.
+            val anchoredOffset = savedAnchor?.let { TextAnchorResolver.resolve(body.text.toString(), it) }
+            if (anchoredOffset != null) {
+                scrollToCharOffset(anchoredOffset)
+            } else {
+                val y = if (savedFraction >= 0f) {
+                    ReadingScrollPosition.offset(savedFraction, body.height, scroll.height)
+                } else savedY
+                scroll.scrollTo(0, y)
+            }
         }
-        preferences.edit().putInt(fileKey, index).putInt("$fileKey-scroll", 0)
-            .putFloat("$fileKey-scroll-fraction", 0f).apply()
+        if (restorePosition.not()) {
+            preferences.edit().putInt(fileKey, index).putInt("$fileKey-scroll", 0)
+                .putFloat("$fileKey-scroll-fraction", 0f)
+                .remove("$fileKey-anchor").apply()
+            lastSavedAnchor = null
+        }
+    }
+
+    /** Places the top of the viewport at the line that holds [charOffset], with a small readable lead-in. */
+    private fun scrollToCharOffset(charOffset: Int) {
+        val layout = body.layout ?: return
+        val line = layout.getLineForOffset(charOffset.coerceIn(0, body.text.length))
+        val lineHeight = (layout.getLineBottom(line) - layout.getLineTop(line)).coerceAtLeast(1)
+        scroll.scrollTo(0, (layout.getLineTop(line) - lineHeight / 3).coerceAtLeast(0))
+    }
+
+    /** Current reading position, or null before the first layout pass. */
+    private fun captureAnchor(): ReadingAnchor? {
+        val parsed = book ?: return null
+        if (fileKey.isEmpty() || !::body.isInitialized || body.height == 0) return null
+        val content = body.text?.toString() ?: return null
+        if (content.isEmpty()) return null
+        val layout = body.layout ?: return null
+        val line = layout.getLineForVertical(scroll.scrollY.coerceAtLeast(0))
+        val charOffset = layout.getLineStart(line).coerceIn(0, content.length)
+        val (paragraph, inner) = TextAnchorResolver.locate(content, charOffset)
+        return ReadingAnchor(
+            bookId = parsed.title.ifBlank { fileKey },
+            chapterId = parsed.chapters.getOrNull(index)?.title?.takeIf { it.isNotBlank() } ?: index.toString(),
+            paragraphIndex = paragraph,
+            charOffset = inner,
+            anchorText = TextAnchorResolver.snippet(content, charOffset),
+            fraction = ReadingScrollPosition.fraction(scroll.scrollY, body.height, scroll.height),
+        )
+    }
+
+    /** Saves the position without writing when nothing moved. Safe from lifecycle and timer callbacks. */
+    private fun savePosition() {
+        if (book == null || fileKey.isEmpty() || !::scroll.isInitialized || body.height <= 0) return
+        val anchor = captureAnchor() ?: return
+        val serialized = anchor.serialize()
+        val editor = preferences.edit()
+            .putInt(fileKey, index)
+            .putInt("$fileKey-scroll", scroll.scrollY)
+            .putFloat("$fileKey-scroll-fraction", anchor.fraction)
+        if (serialized != lastSavedAnchor) {
+            editor.putString("$fileKey-anchor", serialized)
+            lastSavedAnchor = serialized
+        }
+        editor.apply()
     }
 
     override fun onResume() {
         super.onResume()
         readingTimer.resume()
+        handler.removeCallbacks(periodicSave)
+        handler.postDelayed(periodicSave, AUTOSAVE_INTERVAL_MS)
     }
 
     override fun onUserInteraction() {
@@ -211,13 +300,18 @@ class LocalEpubReaderActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         readingTimer.pause()
-        if (book != null && fileKey.isNotEmpty() && ::scroll.isInitialized && body.height > 0) preferences.edit()
-            .putInt(fileKey, index).putInt("$fileKey-scroll", scroll.scrollY)
-            .putFloat("$fileKey-scroll-fraction", ReadingScrollPosition.fraction(scroll.scrollY, body.height, scroll.height))
-            .apply()
+        savePosition()
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(periodicSave)
+        savePosition()
+        super.onStop()
     }
 
     private companion object {
+        const val AUTOSAVE_INTERVAL_MS = 15_000L
+        const val SCROLL_DEBOUNCE_MS = 800L
         const val MENU_CHAPTERS = 7111
         const val MENU_SMALLER = 7112
         const val MENU_LARGER = 7113

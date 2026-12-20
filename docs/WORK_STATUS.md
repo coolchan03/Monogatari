@@ -1,5 +1,19 @@
 # Monogatari work checkpoint
 
+## 2026-12-20 — Build artifacts produced in the cloud workspace (not published)
+- Android debug APK: `./gradlew :app:assembleDebug` BUILD SUCCESSFUL (JDK 17, SDK platform 37.0, build-tools 35.0.0) -> `app/build/outputs/apk/debug/app-debug.apk` (package `io.github.coolchan03.monogatari.debug`, 83.5 MB). Contains parser `c3b54f97f4`, contract v2, text anchors and current `web/` (unrelated to APK). Not installed on a device.
+- Windows desktop zip: `npx electron-builder --win zip -c.win.signAndEditExecutable=false` exit 0 -> `web/release/Monogatari-1.9.0-win.zip` (119 MB, contains `Monogatari.exe`, Electron 37.2.0, new desktop UI). The NSIS installer and portable exe could not be built on this Linux host: electron-builder reports `wine is required`. No code signing (signAndEditExecutable=false; unsigned, no icon/version resource edit). Not run on Windows.
+- No release was published and nothing was pushed. Remaining feature phases (backups, Continue Reading, JS runtime, online-novel text anchors, further source repairs) are still open.
+
+## 2026-12-20 — Modernization batch (local branch `freebuff/70112943439edeacf3f1ff05`, nothing pushed)
+- Baseline: fast-forward merge of `v1.11.2-rc1` (`433f6937b`) onto `devel` `d155582d6`; no conflicts. PWA/Windows `web/` kept.
+- Parsers: `gradle/libs.versions.toml` `8e4b04f3df` -> `c3b54f97f4` (contract v2, `ContentType.BOOK`); jar inspected with `javap`. App changes: `MediaType.kt`, `MangaSource.kt`, `strings.xml`, new `TextPageData.kt`, `ParserMangaRepository.kt` implements `ContinuousMediaProvider`. Tests: `ParserApiV2Test`, `TextPageDataTest`; fixtures `parser_ids_8e4b04f3df.txt`, `parser_ids_c3b54f97f4.txt`.
+- Reader positions: new `core/media/TextAnchor.kt`; `LocalEpubReaderActivity` and `LocalTextReaderActivity` save/restore text anchors with autosave (scroll debounce, 15 s timer, chapter change, pause/stop); EPUB text-size change keeps the sentence. Tests: `ReadingAnchorTest`. Online novel WebView reader not changed (JS disabled).
+- Checks run: `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --offline` with JDK 17 + SDK platform 37.0 -> BUILD SUCCESSFUL, 1043 tests, 0 failed, 4 skipped. Web: `npm test` 42 passed, `npx tsc --noEmit` passed, `npm run build` exit 0.
+- Not done: live source checks, device checks, `assembleRelease`/R8, lint, Windows packaging, phases 5-9 (backups, Continue Reading, JS runtime, parity), online novel text anchors. `m2k3a/mangayomi-extensions` still HTTP 404.
+- Details: docs/MODERNIZATION_20261220.md, docs/SOURCE_FIX_TRACKER.md.
+- Follow-up (same day): desktop/web UI update from ui-ux-pro-max-skill: `web/src/ui/icons.tsx` (new), `App.tsx` sidebar/top bar/global search/shortcuts, `styles.css` tokens and polish, Electron native menu + window state + navigation bridge (`main.cjs`, `preload.cjs`). Web: `npm test` 42 passed, `npm run build` exit 0, `node --check` on Electron files OK. Not viewed in a screenshot or on Windows/Electron here; Windows installer not built.
+
 ## 2026-11-26 — Modernization session (local branch `ccr-42ef8621-bz8mn3`, nothing pushed)
 - Start: devel d155582 (PWA + Windows merged, Android still 1.10.0). No "Tunnel to Surface" tool and no attached computer folder exist in this session; local commits only, no push.
 - Done (local commits, not pushed): merged v1.11.1-rc1 (68428f8; conflict only in this file; web/ untouched, Android now 1.11.1-rc1, parsers b049587f96, NewPipeExtractor v0.27.1, OkHttp 5.5.1). Web: `npm ci`, `npm test` (36 tests incl. 21 new relay tests), `npm run build` pass. Relay hardened (Origin required when ALLOWED_ORIGIN set, per-hop redirect validation, CGNAT/IPv4-mapped IPv6 blocked, body cap); Electron path-prefix, navigation-origin and IPC sender checks (ae0b1b8).

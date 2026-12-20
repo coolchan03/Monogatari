@@ -9,7 +9,8 @@
  *  - image/video requests can carry the headers an extension asked for;
  *  - a stable app:// origin, so the library (IndexedDB) survives updates.
  */
-const { app, BrowserWindow, ipcMain, net, protocol, session, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, net, protocol, session, shell, Menu, dialog } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -47,14 +48,137 @@ const chromeUserAgent = () => CLEAN_UA;
 
 
 
+const STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
+const DEFAULT_BOUNDS = { width: 1440, height: 900, minWidth: 380, minHeight: 560 };
+
+/** Restores the last window size and position, keeping it inside a connected display. */
+function loadWindowState() {
+	let saved = {};
+	try {
+		const raw = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+		if (raw && Number.isFinite(raw.width) && Number.isFinite(raw.height)) saved = raw;
+	} catch {
+		/* first run or unreadable state */
+	}
+	const state = {
+		width: Math.max(DEFAULT_BOUNDS.minWidth, Math.min(saved.width || DEFAULT_BOUNDS.width, 10000)),
+		height: Math.max(DEFAULT_BOUNDS.minHeight, Math.min(saved.height || DEFAULT_BOUNDS.height, 10000)),
+		maximized: saved.maximized === true,
+	};
+	if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+		const visible = require('electron').screen.getAllDisplays().some((d) => {
+			const a = d.workArea;
+			return saved.x < a.x + a.width - 80 && saved.x + state.width > a.x + 80 && saved.y < a.y + a.height - 80 && saved.y >= a.y - 20;
+		});
+		if (visible) {
+			state.x = saved.x;
+			state.y = saved.y;
+		}
+	}
+	return state;
+}
+
+function saveWindowState(win) {
+	if (!win || win.isDestroyed()) return;
+	try {
+		const bounds = win.getNormalBounds();
+		const state = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, maximized: win.isMaximized() };
+		fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+		fs.writeFileSync(STATE_FILE, JSON.stringify(state));
+	} catch {
+		/* state is a convenience, never fatal */
+	}
+}
+
+function sendNavigate(route) {
+	if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:navigate', route);
+}
+
+function buildMenu() {
+	const go = (label, route, accelerator) => ({ label, accelerator, click: () => sendNavigate(route) });
+	const template = [
+		{
+			label: '&File',
+			submenu: [
+				go('&Library', '/', 'CmdOrCtrl+1'),
+				go('&Search all sources', '/search', 'CmdOrCtrl+Shift+F'),
+				{ type: 'separator' },
+				go('S&ettings…', '/settings', 'CmdOrCtrl+,'),
+				{ type: 'separator' },
+				{ role: 'quit', label: 'E&xit' },
+			],
+		},
+		{
+			label: '&Edit',
+			submenu: [
+				{ role: 'undo' },
+				{ role: 'redo' },
+				{ type: 'separator' },
+				{ role: 'cut' },
+				{ role: 'copy' },
+				{ role: 'paste' },
+				{ role: 'selectAll' },
+			],
+		},
+		{
+			label: '&View',
+			submenu: [
+				{ role: 'reload', accelerator: 'CmdOrCtrl+R' },
+				{ role: 'forceReload', accelerator: 'CmdOrCtrl+Shift+R' },
+				{ type: 'separator' },
+				{ role: 'resetZoom' },
+				{ role: 'zoomIn' },
+				{ role: 'zoomOut' },
+				{ type: 'separator' },
+				{ role: 'togglefullscreen' },
+				{ role: 'toggleDevTools' },
+			],
+		},
+		{
+			label: '&Go',
+			submenu: [
+				go('&History', '/history', 'CmdOrCtrl+2'),
+				go('E&xplore sources', '/explore', 'CmdOrCtrl+3'),
+				go('&Offline downloads', '/downloads', 'CmdOrCtrl+4'),
+				{ type: 'separator' },
+				go('&Bookmarks', '/bookmarks'),
+				go('&Updates', '/updates'),
+				go('Source &repositories', '/repos'),
+			],
+		},
+		{
+			label: '&Help',
+			submenu: [
+				{
+					label: '&About Monogatari',
+					click: () => {
+						dialog.showMessageBox(mainWindow, {
+							type: 'info',
+							title: 'About Monogatari',
+							message: `Monogatari ${app.getVersion()}`,
+							detail: `Manga, novel and anime library for Windows.\nElectron ${process.versions.electron} · Chromium ${process.versions.chrome}\n\nFree software under GPL-3.0. Based on Kotatsu-Redo; JavaScript extensions follow the Mangayomi format.`,
+							buttons: ['OK'],
+						});
+					},
+				},
+				{ label: '&Project on GitHub', click: () => void shell.openExternal('https://github.com/coolchan03/Monogatari') },
+			],
+		},
+	];
+	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow() {
+	const state = loadWindowState();
 	mainWindow = new BrowserWindow({
-		width: 1280,
-		height: 840,
-		minWidth: 380,
-		minHeight: 560,
-		backgroundColor: '#101418',
-		autoHideMenuBar: true,
+		width: state.width,
+		height: state.height,
+		x: state.x,
+		y: state.y,
+		minWidth: DEFAULT_BOUNDS.minWidth,
+		minHeight: DEFAULT_BOUNDS.minHeight,
+		backgroundColor: '#0f1419',
+		autoHideMenuBar: false,
 		title: 'Monogatari',
 		icon: path.join(__dirname, '..', 'build', 'icon.png'),
 		webPreferences: {
@@ -64,6 +188,20 @@ function createWindow() {
 			sandbox: true,
 			spellcheck: false,
 		},
+	});
+	if (state.maximized) mainWindow.maximize();
+	let saveTimer = null;
+	const queueSave = () => {
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(() => saveWindowState(mainWindow), 400);
+	};
+	mainWindow.on('resize', queueSave);
+	mainWindow.on('move', queueSave);
+	mainWindow.on('maximize', queueSave);
+	mainWindow.on('unmaximize', queueSave);
+	mainWindow.on('close', () => {
+		clearTimeout(saveTimer);
+		saveWindowState(mainWindow);
 	});
 	mainWindow.loadURL(ORIGIN + '/index.html');
 	mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -322,7 +460,7 @@ ipcMain.handle('app:info', (e) => (fromApp(e) ? { version: app.getVersion(), pla
 // ---------------------------------------------------------------- startup
 
 app.whenReady().then(() => {
-	Menu.setApplicationMenu(null);
+	buildMenu();
 
 	// Serve the built web app from a stable origin.
 	protocol.handle('app', (request) => {
